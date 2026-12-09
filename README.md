@@ -32,10 +32,12 @@ chmod +x install.sh uninstall.sh
 ```
 
 It copies the plugin to `~/.config/omarchy/plugins/toutankhamoun.worktimer/`,
-validates the manifest, puts the widget on the left of the bar, and then
+validates the manifest, puts the widget on the left of the bar if it is not
+on the bar already (one that is already placed keeps its spot), and then
 restarts the shell, because that is the only way a plugin's QML is read from
-disk again (see the next paragraph). The bar and wallpaper are away
-for a moment during the restart. The first run starts a work session
+disk again (see the next paragraph). The deployed folder is replaced whole each
+time, so no file from an older version is left behind. The bar and wallpaper
+are away for a moment during the restart. The first run starts a work session
 immediately.
 
 To put it elsewhere on the bar afterwards:
@@ -204,4 +206,7 @@ Region > Language live.
 
 If you copied the plugin folder by hand instead, `omarchy plugin disable
 toutankhamoun.worktimer` takes it off the bar and `omarchy plugin remove
-toutankhamoun.worktimer --yes` deletes the folder.
+toutankhamoun.worktimer --yes` unloads it. For a plain folder with no `.git`
+that command moves the folder aside as `.toutankhamoun.worktimer.bak.<stamp>`
+rather than deleting it, so remove that copy yourself; `uninstall.sh` does it
+for you.
