@@ -28,8 +28,13 @@ From this checkout:
 
 ```bash
 chmod +x install.sh uninstall.sh
+./install.sh --dry-run   # what it would do, without doing it
 ./install.sh
 ```
+
+`--dry-run` writes nothing. It prints the folder it would create or replace,
+whether the widget is already on the bar (a placed widget keeps its position),
+and that the shell would restart.
 
 It copies the plugin to `~/.config/omarchy/plugins/toutankhamoun.worktimer/`,
 validates the manifest, puts the widget on the left of the bar if it is not

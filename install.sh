@@ -10,16 +10,60 @@ SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 TARGET_DIR="$CONFIG_HOME/omarchy/plugins/$ID"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/worktimer"
+SHELL_CONFIG="$CONFIG_HOME/omarchy/shell.json"
+DRY_RUN=0
 
 fail() {
   echo "worktimer: $*" >&2
   exit 1
 }
 
+for arg in "$@"; do
+  case "$arg" in
+  -n | --dry-run) DRY_RUN=1 ;;
+  -h | --help)
+    echo "Usage: ./install.sh [--dry-run]"
+    echo "  --dry-run  report what would change and touch nothing"
+    exit 0
+    ;;
+  *)
+    echo "unknown option: $arg" >&2
+    exit 1
+    ;;
+  esac
+done
+
 for tool in omarchy omarchy-shell quickshell jq; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is missing; this plugin is for Omarchy's own bar"
 done
 [[ -f "$SOURCE_DIR/manifest.json" ]] || fail "run this from the plugin checkout"
+
+if (( DRY_RUN )); then
+  if [[ -d $TARGET_DIR ]]; then
+    folder="replace the installed copy in $TARGET_DIR"
+  else
+    folder="create $TARGET_DIR"
+  fi
+  translations=0
+  for file in "$SOURCE_DIR"/i18n/*.json; do
+    [[ -e $file ]] || continue
+    translations=$((translations + 1))
+  done
+  if jq -e --arg id "$ID" 'any(.bar.layout[]?[]?; .id == $id)' "$SHELL_CONFIG" >/dev/null 2>&1; then
+    bar="already on the bar; its position is kept"
+  else
+    bar="not on the bar; would be put in the left section"
+  fi
+  cat <<EOF
+worktimer: dry run, nothing is changed
+
+  plugin folder  $folder
+                 manifest.json, BarWidget.qml, Model.js, $translations translation file(s)
+  bar            $bar
+  shell          would restart, the only way a plugin's QML is read from disk again
+EOF
+  exit 0
+fi
 
 # Copy the checkout as it is: a file a newer version dropped would otherwise
 # stay behind in the deployed folder and could still be imported. Nothing else
@@ -61,7 +105,7 @@ fi
 
 cat <<EOF
 
-Installed $ID on the left of the bar.
+Installed $ID on the bar.
 
   Click the timer   open work and break totals
   Right click       switch Work / Break (saves the session that ended)
