@@ -32,8 +32,11 @@ chmod +x install.sh uninstall.sh
 ```
 
 It copies the plugin to `~/.config/omarchy/plugins/toutankhamoun.worktimer/`,
-validates the manifest, rescans the shell and puts the widget on the left of
-the bar. The first run starts a work session immediately.
+validates the manifest, puts the widget on the left of the bar, and then
+restarts the shell, because that is the only way a plugin's QML is read from
+disk again (see the next paragraph). The bar and wallpaper are away
+for a moment during the restart. The first run starts a work session
+immediately.
 
 To put it elsewhere on the bar afterwards:
 

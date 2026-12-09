@@ -25,8 +25,17 @@ install -m 0644 "$SOURCE_DIR/manifest.json" "$SOURCE_DIR/BarWidget.qml" "$SOURCE
 install -m 0644 "$SOURCE_DIR"/i18n/*.json "$TARGET_DIR/i18n/"
 
 omarchy plugin validate "$TARGET_DIR"
-omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
 omarchy bar put "$ID" --section left
+
+# The shell cannot pick up a plugin's changed QML on its own: it re-instantiates
+# the code it already compiled, however many times it rescans the folder
+# (omacom/omarchy#6981). Only a fresh process reads the files just installed, so
+# finish with a restart instead of a rescan. It waits for the new shell to
+# answer, but it refuses while the session is locked or if Hyprland is out of
+# reach, so a refusal is reported rather than fatal.
+if ! omarchy-restart-shell; then
+  echo "worktimer: the shell did not restart; run omarchy-restart-shell to load the plugin." >&2
+fi
 
 cat <<EOF
 
@@ -36,7 +45,6 @@ Installed $ID on the left of the bar.
   Right click       switch Work / Break (saves the session that ended)
   Middle click      pause or resume
   Keyboard          omarchy-shell $ID toggle
-                    (restart the shell once after this first install)
 
 State and session history: ~/.local/state/omarchy/worktimer/state.json
 Turn on Pomodoro:         omarchy bar set $ID pomodoro true
