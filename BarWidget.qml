@@ -21,11 +21,15 @@ BarWidget {
   property bool loaded: false
   property bool popupOpen: false
   property double nowMs: Date.now()
+  // The previous tick, so a long silence can be told apart from normal time.
+  property double lastTickMs: 0
 
   readonly property var config: Model.settingsFrom(root.settings)
   readonly property real elapsed: Model.elapsedSeconds(timerState, nowMs)
   readonly property var today: Model.todayStats(timerState, nowMs)
   readonly property var week: Model.weekStats(timerState, nowMs)
+  readonly property var days: Model.lastSevenDays(timerState, config, nowMs)
+  readonly property int streak: Model.goalStreak(timerState, config, nowMs)
   readonly property real goalProgress: Model.goalProgress(today.work, config)
   readonly property real pomodoroLeft: Model.pomodoroRemaining(timerState, config, nowMs)
   readonly property bool pomodoroOn: config.pomodoro === true
@@ -163,8 +167,19 @@ BarWidget {
   }
 
   function tick() {
-    root.nowMs = Date.now()
+    var now = Date.now()
+    var last = root.lastTickMs
+    root.nowMs = now
+    root.lastTickMs = now
     if (!root.isLeader) return
+
+    // A tick minutes late is the machine coming back from suspend, not time
+    // worked: keep the figure at the last tick seen and drop the gap.
+    if (Model.isSuspendGap(last, now)) {
+      root.apply(Model.skipGap(root.timerState, last, now))
+      return
+    }
+
     var rolled = Model.rollover(root.timerState, root.nowMs)
     if (rolled !== root.timerState) {
       root.apply(rolled)
@@ -177,14 +192,18 @@ BarWidget {
   // in the opposite mode, and the pair is announced once, by the leader.
   function finishPomodoro() {
     var finished = root.mode
-    var target = Model.pomodoroTargetSeconds(finished, root.config)
-    root.apply(Model.switchMode(root.timerState, finished === "work" ? "break" : "work", Date.now()))
+    var target = Model.pomodoroTargetSeconds(finished, root.config, root.timerState.cycle)
+    var next = Model.completeBlock(root.timerState, root.config, Date.now())
+    root.apply(next)
     if (!root.config.notify || !root.bar) return
 
     var title = finished === "work" ? strings.t("notify.breakTitle") : strings.t("notify.workTitle")
-    var body = finished === "work"
-      ? strings.t("notify.breakBody").arg(root.durationText(target)).arg(root.durationText(Model.pomodoroTargetSeconds("break", root.config)))
-      : strings.t("notify.workBody").arg(root.durationText(target))
+    var breakLength = root.durationText(Model.pomodoroTargetSeconds("break", root.config, next.cycle))
+    var body = finished === "break"
+      ? strings.t("notify.workBody").arg(root.durationText(target))
+      : (Model.isLongBreak(next.cycle, root.config)
+        ? strings.t("notify.longBreakBody").arg(root.durationText(target)).arg(breakLength)
+        : strings.t("notify.breakBody").arg(root.durationText(target)).arg(breakLength))
     var glyph = finished === "work" ? "󰒲" : "󰔛"
     root.bar.run("omarchy-notification-send -g " + glyph + " "
       + Util.shellQuote(title) + " " + Util.shellQuote(body))
@@ -578,30 +597,95 @@ BarWidget {
         }
       }
 
-      Item {
+      // The week at a glance: one bar per day, today last, accent once that
+      // day's goal was met. The streak sits on the caption line beside the
+      // week's total.
+      Column {
         width: parent.width
-        height: Math.max(weekLabel.implicitHeight, weekValue.implicitHeight)
+        spacing: Style.space(6)
 
-        Text {
-          id: weekLabel
-          anchors.left: parent.left
-          anchors.verticalCenter: parent.verticalCenter
-          textFormat: Text.PlainText
-          text: strings.t("popup.week")
-          color: Util.alpha(Commons.Color.popups.text, 0.45)
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
+        Item {
+          width: parent.width
+          height: Math.max(weekLabel.implicitHeight, weekValue.implicitHeight)
+
+          Text {
+            id: weekLabel
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: strings.t("popup.lastSeven")
+            color: Util.alpha(Commons.Color.popups.text, 0.45)
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+          }
+
+          Row {
+            id: weekValue
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.space(6)
+
+            Text {
+              visible: root.streak > 0
+              textFormat: Text.PlainText
+              text: strings.t("popup.streak").arg(Commons.I18n.formatNumber(root.streak))
+              color: Commons.Color.accent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+
+            Text {
+              visible: root.streak > 0
+              textFormat: Text.PlainText
+              text: "·"
+              color: Util.alpha(Commons.Color.popups.text, 0.35)
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              text: root.durationText(root.week.work)
+              color: Util.alpha(Commons.Color.popups.text, 0.55)
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+          }
         }
 
-        Text {
-          id: weekValue
-          anchors.right: parent.right
-          anchors.verticalCenter: parent.verticalCenter
-          textFormat: Text.PlainText
-          text: root.durationText(root.week.work)
-          color: Util.alpha(Commons.Color.popups.text, 0.55)
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
+        Row {
+          id: weekStrip
+          width: parent.width
+          spacing: Style.space(4)
+
+          readonly property real cellWidth: (width - spacing * 6) / 7
+
+          // Bars are drawn against the busiest day, so the shape of the week
+          // stays readable whatever the goal is.
+          readonly property real peak: {
+            var tallest = 1
+            for (var i = 0; i < root.days.length; i++) tallest = Math.max(tallest, root.days[i].work)
+            return tallest
+          }
+
+          Repeater {
+            model: root.days
+
+            Item {
+              width: weekStrip.cellWidth
+              height: Style.space(24)
+
+              Rectangle {
+                width: parent.width
+                height: Math.max(Style.space(3), parent.height * Math.min(1, modelData.work / weekStrip.peak))
+                anchors.bottom: parent.bottom
+                radius: Style.space(2)
+                color: modelData.goalMet
+                  ? Commons.Color.accent
+                  : Util.alpha(Commons.Color.popups.text, 0.22)
+              }
+            }
+          }
         }
       }
     }

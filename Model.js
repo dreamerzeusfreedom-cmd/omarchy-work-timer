@@ -7,15 +7,21 @@
 // Every bar surface on every monitor therefore shows the same figure, and a
 // folded snapshot never moves the displayed time.
 
-var VERSION = 1
+var VERSION = 2
 var HISTORY_LIMIT = 1200
 var HISTORY_DAYS = 92
 var MAX_SESSION_SECONDS = 7 * 24 * 60 * 60
+
+// A tick that arrives later than this is the machine coming back from suspend
+// (or the shell being frozen), not a second of work.
+var SUSPEND_GAP_MS = 60 * 1000
 
 var DEFAULT_SETTINGS = {
   pomodoro: false,
   workMinutes: 25,
   breakMinutes: 5,
+  longBreakAfter: 4,
+  longBreakMinutes: 15,
   dailyGoalHours: 6,
   notify: true
 }
@@ -63,6 +69,9 @@ function settingsFrom(raw) {
     : source.notify === true || source.notify === "true"
   out.workMinutes = Math.round(clamp(toNumber(source.workMinutes, DEFAULT_SETTINGS.workMinutes), 1, 600))
   out.breakMinutes = Math.round(clamp(toNumber(source.breakMinutes, DEFAULT_SETTINGS.breakMinutes), 1, 600))
+  // 0 turns long breaks off, so the range of blocks starts there.
+  out.longBreakAfter = Math.round(clamp(toNumber(source.longBreakAfter, DEFAULT_SETTINGS.longBreakAfter), 0, 12))
+  out.longBreakMinutes = Math.round(clamp(toNumber(source.longBreakMinutes, DEFAULT_SETTINGS.longBreakMinutes), 1, 600))
   out.dailyGoalHours = clamp(toNumber(source.dailyGoalHours, DEFAULT_SETTINGS.dailyGoalHours), 0, 24)
   return out
 }
@@ -77,6 +86,7 @@ function freshState(now) {
     elapsedBase: 0,
     anchorMs: now,
     sessionStartMs: now,
+    cycle: 0,
     day: dayKey(now),
     history: [],
     savedAt: now
@@ -124,6 +134,7 @@ function copyState(state) {
     elapsedBase: state.elapsedBase,
     anchorMs: state.anchorMs,
     sessionStartMs: state.sessionStartMs,
+    cycle: state.cycle,
     day: state.day,
     history: state.history,
     savedAt: state.savedAt
@@ -143,6 +154,9 @@ function normalizeState(raw, now) {
   if (anchorMs > now) anchorMs = now
   var sessionStartMs = isFiniteNumber(raw.sessionStartMs) && raw.sessionStartMs > 0
     ? raw.sessionStartMs : Math.max(0, anchorMs - Math.round(elapsedBase * 1000))
+  // How many work blocks stand between here and a long break. A snapshot from
+  // before long breaks existed simply starts a fresh cycle.
+  var cycle = clamp(Math.round(toNumber(raw.cycle, 0)), 0, 1000)
   // A snapshot without a write time is treated as written at its anchor.
   var savedAt = isFiniteNumber(raw.savedAt) && raw.savedAt > 0 ? raw.savedAt : anchorMs
   // A snapshot describes the moment it was written. Anything after that is
@@ -161,6 +175,7 @@ function normalizeState(raw, now) {
     elapsedBase: elapsedBase,
     anchorMs: anchorMs,
     sessionStartMs: sessionStartMs,
+    cycle: cycle,
     day: isDayKey(raw.day) ? raw.day : dayKey(now),
     history: normalizeHistory(raw.history, now),
     savedAt: savedAt
@@ -173,6 +188,24 @@ function elapsedSeconds(state, now) {
   if (state.tracking && state.running && now > state.anchorMs)
     seconds += (now - state.anchorMs) / 1000
   return clamp(seconds, 0, MAX_SESSION_SECONDS)
+}
+
+function isSuspendGap(lastMs, now) {
+  if (!(lastMs > 0)) return false
+  return now - lastMs > SUSPEND_GAP_MS
+}
+
+// The machine slept between two ticks. That gap is not work: the figure is
+// folded at the last tick that was seen and re-anchored to now, so the sleep
+// is left out of the session instead of being credited to it.
+function skipGap(state, lastMs, now) {
+  if (!state.tracking || !state.running) return fold(state, now)
+  var next = copyState(state)
+  next.elapsedBase = elapsedSeconds(state, Math.min(lastMs, now))
+  next.anchorMs = now
+  next.rev = state.rev + 1
+  next.savedAt = now
+  return next
 }
 
 function withHistory(state, entry, now) {
@@ -252,6 +285,18 @@ function switchMode(state, mode, now) {
 
 function toggleMode(state, now) {
   return startSession(state, state.mode === "work" ? "break" : "work", now)
+}
+
+// A pomodoro block ended at its target. Its time is saved like any other
+// session, the next block starts in the opposite mode, and a finished work
+// block counts toward the long break; the long break itself closes the cycle.
+function completeBlock(state, settings, now) {
+  var finished = state.mode === "break" ? "break" : "work"
+  var closesCycle = finished === "break" && isLongBreak(state.cycle, settings)
+  var next = copyState(startSession(state, finished === "work" ? "break" : "work", now))
+  if (finished === "work") next.cycle = state.cycle + 1
+  else if (closesCycle) next.cycle = 0
+  return next
 }
 
 function pause(state, now) {
@@ -346,18 +391,88 @@ function weekStats(state, now) {
   return { work: work, break: rest }
 }
 
-function pomodoroTargetSeconds(mode, settings) {
-  var minutes = mode === "break" ? settings.breakMinutes : settings.workMinutes
+// Work and break time for one calendar day, the open session included.
+function dayStats(state, day, now) {
+  var work = 0
+  var rest = 0
+  for (var i = 0; i < state.history.length; i++) {
+    var entry = state.history[i]
+    if (entry.day !== day) continue
+    if (entry.mode === "break") rest += entry.seconds
+    else work += entry.seconds
+  }
+  if (state.tracking && state.day === day) {
+    var live = Math.floor(elapsedSeconds(state, now))
+    if (state.mode === "break") rest += live
+    else work += live
+  }
+  return { work: work, break: rest }
+}
+
+// Noon of the day `offset` days before now, so stepping back a day never lands
+// on the wrong side of a clock change.
+function noonBefore(now, offset) {
+  var date = new Date(now)
+  date.setHours(12, 0, 0, 0)
+  date.setDate(date.getDate() - offset)
+  return date.getTime()
+}
+
+// The strip the popup draws: seven days, oldest first, ending today.
+function lastSevenDays(state, settings, now) {
+  var goal = goalSeconds(settings)
+  var out = []
+  for (var offset = 6; offset >= 0; offset--) {
+    var day = dayKey(noonBefore(now, offset))
+    var stats = dayStats(state, day, now)
+    out.push({
+      day: day,
+      work: stats.work,
+      break: stats.break,
+      goalMet: goal > 0 && stats.work >= goal
+    })
+  }
+  return out
+}
+
+// Days in a row that reached the goal, counting back from today. A day still
+// in progress does not break the run: it simply has not counted yet.
+function goalStreak(state, settings, now) {
+  var goal = goalSeconds(settings)
+  if (goal <= 0 || !isFinite(goal)) return 0
+  var streak = 0
+  for (var offset = 0; offset < HISTORY_DAYS; offset++) {
+    var stats = dayStats(state, dayKey(noonBefore(now, offset)), now)
+    if (stats.work >= goal) {
+      streak++
+      continue
+    }
+    if (offset === 0) continue
+    break
+  }
+  return streak
+}
+
+function pomodoroTargetSeconds(mode, settings, cycle) {
+  var minutes = mode === "break" && isLongBreak(cycle, settings)
+    ? settings.longBreakMinutes
+    : (mode === "break" ? settings.breakMinutes : settings.workMinutes)
   return Math.round(clamp(minutes, 1, 600) * 60)
 }
 
+// Every Nth work block earns the long break; 0 in the setting disables it.
+function isLongBreak(cycle, settings) {
+  var every = settings && settings.longBreakAfter ? settings.longBreakAfter : 0
+  return every > 0 && cycle > 0 && cycle % every === 0
+}
+
 function pomodoroRemaining(state, settings, now) {
-  return Math.max(0, pomodoroTargetSeconds(state.mode, settings) - elapsedSeconds(state, now))
+  return Math.max(0, pomodoroTargetSeconds(state.mode, settings, state.cycle) - elapsedSeconds(state, now))
 }
 
 function pomodoroDue(state, settings, now) {
   if (!settings.pomodoro || !state.tracking || !state.running) return false
-  return elapsedSeconds(state, now) >= pomodoroTargetSeconds(state.mode, settings)
+  return elapsedSeconds(state, now) >= pomodoroTargetSeconds(state.mode, settings, state.cycle)
 }
 
 function goalSeconds(settings) {

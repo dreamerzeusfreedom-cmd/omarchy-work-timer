@@ -8,7 +8,8 @@ A small work/break timer that lives in the Omarchy bar:
 ```
 
 Click it for today's work and break totals, the session count, progress
-toward a daily goal, this week's work and the controls. Right click switches
+toward a daily goal, the last seven days as one bar per day, the streak of days
+that reached the goal, and the controls. Right click switches
 mode; middle click pauses or resumes. Hovering shows the mode, the live timer
 and today's work in a tooltip, and a vertical bar shows the mode icon alone.
 
@@ -109,6 +110,8 @@ The widget's options live in `shell.json` like every Omarchy bar widget:
 omarchy bar set toutankhamoun.worktimer pomodoro true
 omarchy bar set toutankhamoun.worktimer workMinutes 50
 omarchy bar set toutankhamoun.worktimer breakMinutes 10
+omarchy bar set toutankhamoun.worktimer longBreakAfter 4
+omarchy bar set toutankhamoun.worktimer longBreakMinutes 15
 omarchy bar set toutankhamoun.worktimer dailyGoalHours 6
 omarchy bar set toutankhamoun.worktimer notify false
 ```
@@ -118,11 +121,15 @@ omarchy bar set toutankhamoun.worktimer notify false
 | `pomodoro` | `false` | When a block reaches its target: notify, save it and switch mode |
 | `workMinutes` | `25` | Pomodoro work block length |
 | `breakMinutes` | `5` | Pomodoro break block length |
-| `dailyGoalHours` | `6` | Daily work goal; `0` hides the goal row and bar |
+| `longBreakAfter` | `4` | Every Nth work block is followed by a long break; `0` turns long breaks off |
+| `longBreakMinutes` | `15` | Long break length |
+| `dailyGoalHours` | `6` | Daily work goal; `0` hides the goal row, the streak and the accent in the week strip |
 | `notify` | `true` | Desktop notification when a Pomodoro block ends |
 
 With Pomodoro off (the default) the timer simply counts up, and switching is
-manual. With it on, the card shows the time left in the current block.
+manual. With it on, the card shows the time left in the current block, every
+fourth work block is followed by the long break instead of the short one, and
+the long break closes the cycle.
 
 ## Data
 
@@ -134,7 +141,7 @@ One file, written atomically by Quickshell's `FileView`:
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "rev": 7,
   "mode": "work",
   "tracking": true,
@@ -142,6 +149,7 @@ One file, written atomically by Quickshell's `FileView`:
   "elapsedBase": 412.5,
   "anchorMs": 1765300000000,
   "sessionStartMs": 1765299587500,
+  "cycle": 2,
   "day": "2026-12-09",
   "history": [
     { "day": "2026-12-09", "mode": "work", "start": 1765295000000, "end": 1765298000000, "seconds": 3000 }
@@ -162,7 +170,12 @@ other users.
   (pause, resume, switch, reset, stop, widget teardown). If the shell is killed
   outright, at most the last 10 seconds of the open session are lost; history
   entries are already committed.
-- Restoring never credits time the shell was not running.
+- Restoring never credits time the shell was not running, and a tick that
+  arrives more than a minute late is treated the same way: the machine was
+  suspended, so the figure is folded at the last tick seen and re-anchored,
+  and the sleep is left out of the session.
+- `cycle` counts work blocks finished toward the next long break; a snapshot
+  without it (written before long breaks existed) starts a fresh cycle.
 - Midnight splits a session: the part before midnight is saved to that day,
   the rest starts a new one.
 - History keeps 92 days (at most 1200 sessions), in system local time. A

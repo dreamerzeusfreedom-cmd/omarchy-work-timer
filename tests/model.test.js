@@ -12,7 +12,9 @@ const Model = vm.runInContext(source + `
   startTracking, switchMode, toggleMode, pause, resume, resetCurrent,
   stopTracking, todayStats, weekStats, settingsFrom, pomodoroTargetSeconds,
   pomodoroRemaining, pomodoroDue, goalSeconds, goalProgress, splitClock,
-  splitDuration, formatClock, formatShort, dayKey, startOfDay
+  splitDuration, formatClock, formatShort, dayKey, startOfDay,
+  isSuspendGap, skipGap, completeBlock, isLongBreak, dayStats, lastSevenDays,
+  goalStreak, SUSPEND_GAP_MS
 })`, context)
 
 let failures = 0
@@ -159,13 +161,86 @@ check("remaining counts down", Model.pomodoroRemaining(state, settings, now + 60
 check("toggle goes to break", Model.toggleMode(state, now).mode, "break")
 
 section("settings and goal")
-check("defaults", Model.settingsFrom(undefined), { pomodoro: false, notify: true, workMinutes: 25, breakMinutes: 5, dailyGoalHours: 6 })
+check("defaults", Model.settingsFrom(undefined), {
+  pomodoro: false,
+  notify: true,
+  workMinutes: 25,
+  breakMinutes: 5,
+  longBreakAfter: 4,
+  longBreakMinutes: 15,
+  dailyGoalHours: 6
+})
+check("long breaks can be turned off", Model.settingsFrom({ longBreakAfter: 0 }).longBreakAfter, 0)
+check("a long break keeps a sane length", Model.settingsFrom({ longBreakMinutes: 0 }).longBreakMinutes, 1)
 check("strings from shell.json coerce", Model.settingsFrom({ workMinutes: "30", notify: false, dailyGoalHours: "7.5" }).workMinutes, 30)
 check("out-of-range minutes clamp", Model.settingsFrom({ workMinutes: 0 }).workMinutes, 1)
 check("goal seconds", Model.goalSeconds(Model.settingsFrom({ dailyGoalHours: 6 })), 21600)
 check("progress clamps at the goal", Model.goalProgress(30000, Model.settingsFrom({ dailyGoalHours: 6 })), 1)
 check("progress at half", Model.goalProgress(10800, Model.settingsFrom({ dailyGoalHours: 6 })), 0.5)
 check("no goal means no progress", Model.goalProgress(10800, Model.settingsFrom({ dailyGoalHours: 0 })), 0)
+
+section("a suspend gap is not work")
+now = at(9, 9)
+state = Model.freshState(now)
+check("a normal tick is not a gap", Model.isSuspendGap(now, now + 1000), false)
+check("a long silence is a gap", Model.isSuspendGap(now, now + Model.SUSPEND_GAP_MS + 1000), true)
+check("no previous tick is not a gap", Model.isSuspendGap(0, now), false)
+let slept = Model.skipGap(state, now + 5000, now + 3 * 3600 * 1000)
+check("the figure stops at the last tick", Model.elapsedSeconds(slept, slept.anchorMs), 5)
+check("and runs on from there", Model.elapsedSeconds(slept, slept.anchorMs + 60000), 65)
+check("a paused session is only re-anchored", Model.elapsedSeconds(
+  Model.skipGap(Model.pause(state, now + 5000), now + 5000, now + 3 * 3600 * 1000),
+  now + 3 * 3600 * 1000), 5)
+
+section("every fourth work block earns a long break")
+let cycleSettings = Model.settingsFrom({ pomodoro: true, workMinutes: 25, breakMinutes: 5, longBreakAfter: 4, longBreakMinutes: 15 })
+check("short break before the cycle is full", Model.pomodoroTargetSeconds("break", cycleSettings, 3), 300)
+check("long break on the fourth", Model.pomodoroTargetSeconds("break", cycleSettings, 4), 900)
+check("work blocks are never long", Model.pomodoroTargetSeconds("work", cycleSettings, 4), 1500)
+check("a break with no cycle is short", Model.pomodoroTargetSeconds("break", cycleSettings), 300)
+check("0 disables long breaks", Model.pomodoroTargetSeconds("break", Model.settingsFrom({ longBreakAfter: 0 }), 4), 300)
+let cycleState = Model.freshState(now)
+cycleState.cycle = 3
+let afterWork = Model.completeBlock(cycleState, cycleSettings, now + 1500000)
+check("the finished block is counted", afterWork.cycle, 4)
+check("its time is saved", afterWork.history.length, 1)
+check("and it starts a break", afterWork.mode, "break")
+check("which is the long one", Model.pomodoroTargetSeconds("break", cycleSettings, afterWork.cycle), 900)
+let afterLong = Model.completeBlock(afterWork, cycleSettings, now + 2400000)
+check("the long break closes the cycle", afterLong.cycle, 0)
+check("and work starts again", afterLong.mode, "work")
+let afterShort = Model.completeBlock(Model.switchMode(cycleState, "break", now), cycleSettings, now + 600000)
+check("a short break keeps the cycle", afterShort.cycle, 3)
+
+section("the last seven days and the streak")
+now = at(9, 9)
+const dayBack = (offset) => Model.dayKey(new Date(2026, 11, 9 - offset, 12))
+state = Model.freshState(now)
+state.elapsedBase = 600
+state.anchorMs = now
+state.history = [
+  { day: dayBack(0), mode: "work", start: 1, end: 2, seconds: 3600 },
+  { day: dayBack(0), mode: "break", start: 1, end: 2, seconds: 600 },
+  { day: dayBack(1), mode: "work", start: 1, end: 2, seconds: 6 * 3600 },
+  { day: dayBack(3), mode: "work", start: 1, end: 2, seconds: 2 * 3600 }
+]
+let goalSettings = Model.settingsFrom({ dailyGoalHours: 1 })
+check("a day counts its open session", Model.dayStats(state, dayBack(0), now), { work: 4200, break: 600 })
+let days = Model.lastSevenDays(state, goalSettings, now)
+check("seven days", days.length, 7)
+check("oldest first", days[0].day, dayBack(6))
+check("today last", days[6].day, dayBack(0))
+check("today's work", days[6].work, 4200)
+check("a day that met the goal", days[6].goalMet, true)
+check("a day with nothing on it", days[2].goalMet, false)
+check("a quiet day is still there", days[0].work, 0)
+check("streak counts back from today", Model.goalStreak(state, goalSettings, now), 2)
+check("no goal, no streak", Model.goalStreak(state, Model.settingsFrom({ dailyGoalHours: 0 }), now), 0)
+let openDay = Model.freshState(now)
+openDay.history = [{ day: dayBack(1), mode: "work", start: 1, end: 2, seconds: 6 * 3600 }]
+check("an unfinished today does not break the run", Model.goalStreak(openDay, goalSettings, now), 1)
+openDay.history.push({ day: dayBack(2), mode: "work", start: 1, end: 2, seconds: 60 })
+check("a missed day ends it", Model.goalStreak(openDay, goalSettings, now), 1)
 
 console.log(failures === 0 ? "\nALL OK" : "\n" + failures + " FAILED")
 process.exitCode = failures === 0 ? 0 : 1
