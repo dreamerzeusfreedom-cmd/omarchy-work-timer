@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "id": "toutankhamoun.worktimer",
+  "name": "Work & Break Timer",
+  "version": "1.0.0",
+  "author": "toutankhamoun",
+  "license": "MIT",
+  "description": "A work and break timer with today's totals, a daily goal and an optional Pomodoro cycle, living in the Omarchy bar.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Work & Break Timer",
+    "description": "Tracks work and break time, keeps a daily and weekly total, and switches between the two in one click.",
+    "category": "Time",
+    "aliases": [
+      "timer",
+      "work",
+      "break",
+      "pomodoro",
+      "productivity",
+      "focus"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "left",
+    "defaults": {
+      "pomodoro": false,
+      "workMinutes": 25,
+      "breakMinutes": 5,
+      "dailyGoalHours": 6,
+      "notify": true
+    },
+    "schema": [
+      {
+        "key": "pomodoro",
+        "type": "boolean",
+        "label": "Pomodoro: end a block at its target and switch mode",
+        "defaultValue": false
+      },
+      {
+        "key": "workMinutes",
+        "type": "integer",
+        "label": "Pomodoro work block, in minutes",
+        "min": 1,
+        "max": 180,
+        "step": 1,
+        "defaultValue": 25
+      },
+      {
+        "key": "breakMinutes",
+        "type": "integer",
+        "label": "Pomodoro break block, in minutes",
+        "min": 1,
+        "max": 60,
+        "step": 1,
+        "defaultValue": 5
+      },
+      {
+        "key": "dailyGoalHours",
+        "type": "number",
+        "label": "Daily work goal, in hours (0 hides the progress bar)",
+        "min": 0,
+        "max": 24,
+        "step": 0.5,
+        "defaultValue": 6
+      },
+      {
+        "key": "notify",
+        "type": "boolean",
+        "label": "Desktop notification when a Pomodoro block ends",
+        "defaultValue": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,604 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+import "Model.js" as Model
+
+// Work & break timer for the Omarchy bar.
+//
+// One state file under ~/.local/state/omarchy/worktimer/ is the truth for
+// every bar surface: the running session is stored as a base plus an absolute
+// anchor, so each monitor reads the same elapsed time and a save never makes
+// the clock jump. The shell process owns the ticking; there is no daemon.
+BarWidget {
+  id: root
+  moduleName: "toutankhamoun.worktimer"
+
+  // Not `state`: Item already has a `state` property of its own.
+  property var timerState: Model.freshState(Date.now())
+  property bool loaded: false
+  property bool popupOpen: false
+  property double nowMs: Date.now()
+
+  readonly property var config: Model.settingsFrom(root.settings)
+  readonly property real elapsed: Model.elapsedSeconds(timerState, nowMs)
+  readonly property var today: Model.todayStats(timerState, nowMs)
+  readonly property var week: Model.weekStats(timerState, nowMs)
+  readonly property real goalProgress: Model.goalProgress(today.work, config)
+  readonly property real pomodoroLeft: Model.pomodoroRemaining(timerState, config, nowMs)
+  readonly property bool pomodoroOn: config.pomodoro === true
+  readonly property bool tracking: timerState.tracking === true
+  readonly property bool running: timerState.tracking === true && timerState.running === true
+  readonly property string mode: timerState.mode === "break" ? "break" : "work"
+  readonly property string modeIcon: mode === "break" ? "󰒲" : "󰔛"
+
+  // Only the first live surface writes the periodic fold and sends
+  // notifications; every surface adopts newer revisions from the file.
+  readonly property bool isLeader: {
+    var peers = root.bar && typeof root.bar.moduleWidgets === "function"
+      ? root.bar.moduleWidgets(root.moduleName) : []
+    return peers.length === 0 || peers[0] === root
+  }
+
+  readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarchy/worktimer"
+  readonly property string statePath: stateDir + "/state.json"
+
+  Translations {
+    id: strings
+    directory: Qt.resolvedUrl("i18n")
+  }
+
+  // -------------------------------------------------------------- formatting
+
+  function two(value) {
+    return value < 10 ? Commons.I18n.zeroDigit + Commons.I18n.formatNumber(value) : Commons.I18n.formatNumber(value)
+  }
+
+  function clockText(seconds) {
+    var parts = Model.splitClock(seconds)
+    return two(parts.h) + ":" + two(parts.m) + ":" + two(parts.s)
+  }
+
+  function durationText(seconds) {
+    var parts = Model.splitDuration(seconds)
+    var text = ""
+    if (parts.h > 0) text = Commons.I18n.formatNumber(parts.h) + strings.t("unit.hour")
+    if (parts.m > 0 || parts.h === 0)
+      text += (text !== "" ? " " : "") + Commons.I18n.formatNumber(parts.m) + strings.t("unit.minute")
+    return text
+  }
+
+  readonly property string modeLabel: mode === "break" ? strings.t("mode.break") : strings.t("mode.work")
+  readonly property string stateLabel: !tracking
+    ? strings.t("state.stopped")
+    : (!running ? strings.t("state.paused")
+      : (pomodoroOn ? strings.t("popup.left").arg(durationText(pomodoroLeft)) : ""))
+  readonly property string tooltip: strings.t("tooltip.bar").arg(modeLabel).arg(clockText(elapsed)).arg(durationText(today.work))
+  readonly property string barText: vertical ? modeIcon : modeIcon + " " + clockText(elapsed)
+
+  // ------------------------------------------------------------ persistence
+
+  function parseStored(raw) {
+    try {
+      return JSON.parse(raw || "{}")
+    } catch (error) {
+      return null
+    }
+  }
+
+  function applyStored(raw) {
+    if (!root.ready) return
+    var incoming = Model.normalizeState(root.parseStored(raw), Date.now())
+    if (root.loaded) {
+      // A write of ours echoes back unchanged; an older revision is a surface
+      // that has not caught up yet and must not drag this one backwards.
+      if (incoming.rev < root.timerState.rev) return
+      if (JSON.stringify(incoming) === JSON.stringify(root.timerState)) return
+    }
+    root.timerState = incoming
+    root.loaded = true
+    root.nowMs = Date.now()
+  }
+
+  function writeState() {
+    if (!root.loaded) return
+    stateFile.setText(JSON.stringify(root.timerState) + "\n")
+  }
+
+  function apply(next) {
+    root.timerState = next
+    root.nowMs = Date.now()
+    root.writeState()
+  }
+
+  function autosave() {
+    root.timerState = Model.fold(root.timerState, Date.now())
+    root.nowMs = Date.now()
+    root.writeState()
+  }
+
+  function saveOnExit() {
+    if (!root.loaded) return
+    root.timerState = Model.fold(root.timerState, Date.now())
+    root.writeState()
+  }
+
+  // ---------------------------------------------------------------- actions
+
+  // PopupCard hands outside-click dismissal back to its owner through this
+  // method. Without it the card clears its own `open` binding, so the next
+  // toggle flips popupOpen but the card never reopens and the timer looks
+  // gone for good.
+  function close() {
+    root.popupOpen = false
+  }
+
+  function startWork() {
+    root.apply(Model.startTracking(root.timerState, "work", Date.now()))
+  }
+
+  function startBreak() {
+    root.apply(Model.startTracking(root.timerState, "break", Date.now()))
+  }
+
+  function switchTo(nextMode) {
+    root.apply(Model.switchMode(root.timerState, nextMode, Date.now()))
+  }
+
+  function togglePause() {
+    var now = Date.now()
+    root.apply(root.timerState.running
+      ? Model.pause(root.timerState, now)
+      : Model.resume(root.timerState, now))
+  }
+
+  function resetSession() {
+    root.apply(Model.resetCurrent(root.timerState, Date.now()))
+  }
+
+  function stopTracking() {
+    root.apply(Model.stopTracking(root.timerState, Date.now()))
+  }
+
+  function tick() {
+    root.nowMs = Date.now()
+    if (!root.isLeader) return
+    var rolled = Model.rollover(root.timerState, root.nowMs)
+    if (rolled !== root.timerState) {
+      root.apply(rolled)
+      root.nowMs = Date.now()
+    }
+    if (Model.pomodoroDue(root.timerState, root.config, root.nowMs)) root.finishPomodoro()
+  }
+
+  // The block that ended is saved like any other session; the next one starts
+  // in the opposite mode, and the pair is announced once, by the leader.
+  function finishPomodoro() {
+    var finished = root.mode
+    var target = Model.pomodoroTargetSeconds(finished, root.config)
+    root.apply(Model.switchMode(root.timerState, finished === "work" ? "break" : "work", Date.now()))
+    if (!root.config.notify || !root.bar) return
+
+    var title = finished === "work" ? strings.t("notify.breakTitle") : strings.t("notify.workTitle")
+    var body = finished === "work"
+      ? strings.t("notify.breakBody").arg(root.durationText(target)).arg(root.durationText(Model.pomodoroTargetSeconds("break", root.config)))
+      : strings.t("notify.workBody").arg(root.durationText(target))
+    var glyph = finished === "work" ? "󰒲" : "󰔛"
+    root.bar.run("omarchy-notification-send -g " + glyph + " "
+      + Util.shellQuote(title) + " " + Util.shellQuote(body))
+  }
+
+  // ------------------------------------------------------------ persistence
+
+  property bool ready: false
+
+  Process {
+    id: initProc
+    running: true
+    command: ["bash", "-c",
+      "umask 077\n" +
+      "mkdir -p -- \"$1\" || exit 1\n" +
+      "[[ -e $2 ]] || printf '{}\\n' > \"$2\"\n",
+      "worktimer-init", root.stateDir, root.statePath]
+    onExited: root.ready = true
+  }
+
+  FileView {
+    id: stateFile
+    path: root.ready ? root.statePath : ""
+    atomicWrites: true
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.applyStored(text())
+    onLoadFailed: root.applyStored("")
+    onFileChanged: reload()
+  }
+
+  // Repaints the label; the displayed figure is computed from the anchor, so
+  // this timer never accumulates drift.
+  Timer {
+    interval: 1000
+    repeat: true
+    running: root.loaded && root.tracking && root.running
+    onTriggered: root.tick()
+  }
+
+  // Ten seconds of exposure at most if the shell or the session dies.
+  Timer {
+    interval: 10000
+    repeat: true
+    running: root.loaded && root.tracking && root.running && root.isLeader
+    onTriggered: root.autosave()
+  }
+
+  Component.onDestruction: root.saveOnExit()
+
+  // Keyboard entry point: `omarchy-shell toutankhamoun.worktimer toggle`.
+  // IpcHandler registers straight with Quickshell (the ShellIpc wrapper's
+  // registry does not see third-party bar widgets in this shell). Every bar
+  // surface mounts a copy, so only the first answers and the target stays
+  // unique across monitors.
+  IpcHandler {
+    target: "toutankhamoun.worktimer"
+    enabled: root.isLeader
+
+    function toggle(): void {
+      root.popupOpen = !root.popupOpen
+    }
+
+    function open(): void {
+      root.popupOpen = true
+    }
+
+    function close(): void {
+      root.popupOpen = false
+    }
+
+    function startWork(): void {
+      root.startWork()
+    }
+
+    function startBreak(): void {
+      root.startBreak()
+    }
+
+    function togglePause(): void {
+      root.togglePause()
+    }
+
+    function stop(): void {
+      root.stopTracking()
+    }
+  }
+
+  // ------------------------------------------------------------------- bar
+
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
+
+  WidgetButton {
+    id: button
+    anchors.fill: parent
+    bar: root.bar
+    text: root.barText
+    tooltipText: root.tooltip
+    dimmed: !root.tracking || !root.running
+    onPressed: function(mouseButton) {
+      if (mouseButton === Qt.RightButton) {
+        root.switchTo(root.mode === "work" ? "break" : "work")
+        root.close()
+      } else if (mouseButton === Qt.MiddleButton) {
+        root.togglePause()
+      } else {
+        root.popupOpen = !root.popupOpen
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ card
+
+  PopupCard {
+    id: card
+    anchorItem: root
+    bar: root.bar
+    owner: root
+    open: root.popupOpen
+    padding: Style.space(12)
+    contentWidth: card.fittedContentWidth(Style.space(272))
+    contentHeight: card.fittedContentHeight(column.implicitHeight)
+
+    Column {
+      id: column
+      width: parent.width
+      spacing: Style.space(10)
+
+      // Mode, and where a pomodoro block stands.
+      Item {
+        width: parent.width
+        height: Math.max(modeRow.implicitHeight, pomodoroText.implicitHeight)
+
+        Row {
+          id: modeRow
+          anchors.left: parent.left
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: Style.space(6)
+
+          Rectangle {
+            width: Style.space(6)
+            height: width
+            radius: width / 2
+            anchors.verticalCenter: parent.verticalCenter
+            color: root.mode === "work" ? Commons.Color.accent : Commons.Color.muted
+          }
+
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: root.modeLabel
+            color: Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+            font.bold: true
+            font.letterSpacing: 1
+          }
+        }
+
+        Text {
+          id: pomodoroText
+          visible: root.pomodoroOn
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          textFormat: Text.PlainText
+          text: root.pomodoroOn ? root.durationText(root.pomodoroLeft) : ""
+          color: Util.alpha(Commons.Color.popups.text, 0.55)
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+        }
+      }
+
+      // The live figure.
+      Text {
+        width: parent.width
+        textFormat: Text.PlainText
+        text: root.clockText(root.elapsed)
+        color: Commons.Color.popups.text
+        font.family: Style.font.family
+        font.pixelSize: Style.font.displayLarge
+        font.weight: Font.Medium
+        opacity: root.running ? 1 : 0.55
+
+        Behavior on opacity {
+          NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic }
+        }
+      }
+
+      Text {
+        width: parent.width
+        visible: root.stateLabel !== ""
+        textFormat: Text.PlainText
+        text: root.stateLabel
+        color: Util.alpha(Commons.Color.popups.text, 0.6)
+        font.family: Style.font.family
+        font.pixelSize: Style.font.bodySmall
+      }
+
+      Rectangle {
+        width: parent.width
+        height: Math.max(1, Style.space(1))
+        color: Util.alpha(Commons.Color.popups.text, 0.1)
+      }
+
+      // Today at a glance.
+      Row {
+        width: parent.width
+        spacing: Style.space(8)
+
+        readonly property real cellWidth: (width - spacing * 2) / 3
+
+        Column {
+          width: parent.cellWidth
+          spacing: Style.space(2)
+
+          Text {
+            textFormat: Text.PlainText
+            text: strings.t("popup.workToday")
+            color: Util.alpha(Commons.Color.popups.text, 0.55)
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+          }
+          Text {
+            textFormat: Text.PlainText
+            text: root.durationText(root.today.work)
+            color: Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.subtitle
+          }
+        }
+
+        Column {
+          width: parent.cellWidth
+          spacing: Style.space(2)
+
+          Text {
+            textFormat: Text.PlainText
+            text: strings.t("popup.breakToday")
+            color: Util.alpha(Commons.Color.popups.text, 0.55)
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+          }
+          Text {
+            textFormat: Text.PlainText
+            text: root.durationText(root.today.break)
+            color: Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.subtitle
+          }
+        }
+
+        Column {
+          width: parent.cellWidth
+          spacing: Style.space(2)
+
+          Text {
+            textFormat: Text.PlainText
+            text: strings.t("popup.sessions")
+            color: Util.alpha(Commons.Color.popups.text, 0.55)
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+          }
+          Text {
+            textFormat: Text.PlainText
+            text: Commons.I18n.formatNumber(root.today.sessions)
+            color: Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.subtitle
+          }
+        }
+      }
+
+      // Progress toward the day's goal.
+      Column {
+        width: parent.width
+        spacing: Style.space(4)
+        visible: Model.goalSeconds(root.config) > 0
+
+        Item {
+          width: parent.width
+          height: Math.max(goalLabel.implicitHeight, goalValue.implicitHeight)
+
+          Text {
+            id: goalLabel
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: strings.t("popup.goal")
+            color: Util.alpha(Commons.Color.popups.text, 0.55)
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+          }
+
+          Text {
+            id: goalValue
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: root.durationText(root.today.work) + " / " + root.durationText(Model.goalSeconds(root.config))
+            color: Util.alpha(Commons.Color.popups.text, 0.75)
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+          }
+        }
+
+        Rectangle {
+          width: parent.width
+          height: Style.space(4)
+          radius: height / 2
+          color: Util.alpha(Commons.Color.popups.text, 0.12)
+
+          Rectangle {
+            width: parent.width * root.goalProgress
+            height: parent.height
+            radius: height / 2
+            color: Commons.Color.accent
+
+            Behavior on width {
+              NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
+            }
+          }
+        }
+      }
+
+      // Work / break: switching saves the session that just ended.
+      Row {
+        width: parent.width
+        spacing: Style.space(6)
+
+        Button {
+          width: (parent.width - parent.spacing) / 2
+          text: strings.t("action.work")
+          selected: root.tracking && root.mode === "work"
+          fontFamily: Style.font.family
+          fontSize: Style.font.body
+          foreground: Commons.Color.popups.text
+          accent: Commons.Color.accent
+          onClicked: root.startWork()
+        }
+
+        Button {
+          width: (parent.width - parent.spacing) / 2
+          text: strings.t("action.break")
+          selected: root.tracking && root.mode === "break"
+          fontFamily: Style.font.family
+          fontSize: Style.font.body
+          foreground: Commons.Color.popups.text
+          accent: Commons.Color.accent
+          onClicked: root.startBreak()
+        }
+      }
+
+      Row {
+        width: parent.width
+        spacing: Style.space(6)
+
+        Button {
+          width: (parent.width - parent.spacing * 2) / 3
+          text: root.running ? strings.t("action.pause") : strings.t("action.resume")
+          fontFamily: Style.font.family
+          fontSize: Style.font.bodySmall
+          foreground: Commons.Color.popups.text
+          accent: Commons.Color.accent
+          onClicked: root.togglePause()
+        }
+
+        Button {
+          width: (parent.width - parent.spacing * 2) / 3
+          text: strings.t("action.reset")
+          fontFamily: Style.font.family
+          fontSize: Style.font.bodySmall
+          foreground: Commons.Color.popups.text
+          accent: Commons.Color.accent
+          onClicked: root.resetSession()
+        }
+
+        Button {
+          width: (parent.width - parent.spacing * 2) / 3
+          text: strings.t("action.stop")
+          fontFamily: Style.font.family
+          fontSize: Style.font.bodySmall
+          foreground: Commons.Color.popups.text
+          accent: Commons.Color.accent
+          onClicked: root.stopTracking()
+        }
+      }
+
+      Item {
+        width: parent.width
+        height: Math.max(weekLabel.implicitHeight, weekValue.implicitHeight)
+
+        Text {
+          id: weekLabel
+          anchors.left: parent.left
+          anchors.verticalCenter: parent.verticalCenter
+          textFormat: Text.PlainText
+          text: strings.t("popup.week")
+          color: Util.alpha(Commons.Color.popups.text, 0.45)
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+        }
+
+        Text {
+          id: weekValue
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          textFormat: Text.PlainText
+          text: root.durationText(root.week.work)
+          color: Util.alpha(Commons.Color.popups.text, 0.55)
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,200 @@
+# Work & Break Timer for Omarchy
+
+A small work/break timer that lives in the Omarchy bar:
+
+```
+󰔛 01:24:35      work
+󰒲 00:08:12      break
+```
+
+Click it for today's work and break totals, the session count, progress
+toward a daily goal, this week's work and the controls. Right click switches
+mode; middle click pauses or resumes. Hovering shows the mode, the live timer
+and today's work in a tooltip, and a vertical bar shows the mode icon alone.
+
+## Why not Waybar
+
+This Omarchy release has no Waybar: the bar, notification daemon and panels
+all run inside one long-lived Quickshell process, `omarchy-shell`. Installing
+Waybar would mean a second, foreign bar. The native way to add a bar item is a
+shell plugin, so this is one: a `bar-widget` kind with a `PopupCard`, loaded by
+the shell it belongs to, following the theme live. It also means there is no
+extra process, no autostart entry and no background service to manage — the
+timer starts, stops and reloads with `omarchy-shell`.
+
+## Install
+
+From this checkout:
+
+```bash
+chmod +x install.sh uninstall.sh
+./install.sh
+```
+
+It copies the plugin to `~/.config/omarchy/plugins/toutankhamoun.worktimer/`,
+validates the manifest, rescans the shell and puts the widget on the left of
+the bar. The first run starts a work session immediately.
+
+To put it elsewhere on the bar afterwards:
+
+```bash
+omarchy bar move toutankhamoun.worktimer --section right
+```
+
+The shell reloads a plugin whenever a file under its folder changes, so edits
+apply without restarting anything. The one exception is the IPC command list,
+which Quickshell fixes at shell startup (see Keyboard shortcut).
+
+## Use
+
+| Action | Bar timer | Popup |
+| --- | --- | --- |
+| Left click | opens the card | — |
+| Right click | switches Work ↔ Break, starting the other mode, and closes the card | saves the session that just ended |
+| Middle click | pause / resume | — |
+| Work / Break | — | starts that mode, saving the previous session |
+| Pause / Resume | — | freezes or continues the current session |
+| Reset | — | discards the current session, keeps totals |
+| Stop | — | saves the session and parks the timer |
+
+Clicking outside closes the card. Closing it never stops the clock: the
+running session is kept by the shell and the bar label is the same timer.
+
+## Keyboard shortcut
+
+The timer is drivable over the shell's IPC, without opening the card:
+
+```bash
+omarchy-shell toutankhamoun.worktimer toggle       # show or hide the card
+omarchy-shell toutankhamoun.worktimer open
+omarchy-shell toutankhamoun.worktimer close
+omarchy-shell toutankhamoun.worktimer startWork    # saves the session that ended
+omarchy-shell toutankhamoun.worktimer startBreak
+omarchy-shell toutankhamoun.worktimer togglePause  # pause or resume
+omarchy-shell toutankhamoun.worktimer stop         # saves and parks the timer
+```
+
+Bind any of them in `~/.config/hypr/bindings.lua`, for example:
+
+```lua
+o.bind("SUPER + SHIFT + T", "Work timer", "omarchy-shell toutankhamoun.worktimer toggle")
+o.bind("SUPER + SHIFT + W", "Start work", "omarchy-shell toutankhamoun.worktimer startWork")
+```
+
+Quickshell reads its IPC target list when the shell starts. Restart the shell
+once after the first install (`omarchy-restart-shell`), and again after
+changing the commands in the handler: a plugin reload keeps an existing target
+visible but does not add new functions to it. Only the first bar surface
+registers the target, so several monitors do not clash.
+
+## Settings
+
+The widget's options live in `shell.json` like every Omarchy bar widget:
+
+```bash
+omarchy bar set toutankhamoun.worktimer pomodoro true
+omarchy bar set toutankhamoun.worktimer workMinutes 50
+omarchy bar set toutankhamoun.worktimer breakMinutes 10
+omarchy bar set toutankhamoun.worktimer dailyGoalHours 6
+omarchy bar set toutankhamoun.worktimer notify false
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `pomodoro` | `false` | When a block reaches its target: notify, save it and switch mode |
+| `workMinutes` | `25` | Pomodoro work block length |
+| `breakMinutes` | `5` | Pomodoro break block length |
+| `dailyGoalHours` | `6` | Daily work goal; `0` hides the goal row and bar |
+| `notify` | `true` | Desktop notification when a Pomodoro block ends |
+
+With Pomodoro off (the default) the timer simply counts up, and switching is
+manual. With it on, the card shows the time left in the current block.
+
+## Data
+
+One file, written atomically by Quickshell's `FileView`:
+
+```
+~/.local/state/omarchy/worktimer/state.json
+```
+
+```json
+{
+  "version": 1,
+  "rev": 7,
+  "mode": "work",
+  "tracking": true,
+  "running": true,
+  "elapsedBase": 412.5,
+  "anchorMs": 1765300000000,
+  "sessionStartMs": 1765299587500,
+  "day": "2026-12-09",
+  "history": [
+    { "day": "2026-12-09", "mode": "work", "start": 1765295000000, "end": 1765298000000, "seconds": 3000 }
+  ],
+  "savedAt": 1765300000000
+}
+```
+
+`rev` counts writes and `savedAt` is when the snapshot was taken: restoring
+re-anchors the running session there, so shell downtime is never credited.
+The folder is created private (`0700`), which keeps the state out of reach of
+other users.
+
+- The running session is a base plus a wall-clock anchor, not a counter, so
+  every bar surface on every monitor shows the same figure and a save never
+  makes it jump.
+- The state is folded into the file every 10 seconds and on every transition
+  (pause, resume, switch, reset, stop, widget teardown). If the shell is killed
+  outright, at most the last 10 seconds of the open session are lost; history
+  entries are already committed.
+- Restoring never credits time the shell was not running.
+- Midnight splits a session: the part before midnight is saved to that day,
+  the rest starts a new one.
+- History keeps 92 days (at most 1200 sessions), in system local time. A
+  single session is capped at 7 days, and shorter than a second is not saved.
+- Multiple monitors sync through the file: a newer revision is adopted, an
+  older one is ignored, and only the first bar surface sends notifications.
+
+## Checks
+
+The state rules are pure JavaScript and run under node, with no desktop. The
+second suite guards the popup wiring (binding ownership, `close()`, the click
+and IPC paths) by reading the QML source, because it needs no synthetic
+pointer:
+
+```bash
+node tests/model.test.js
+node tests/popup-contract.test.js
+```
+
+The manifest and the QML both have to pass the shell's own tools, and the
+widget can be rendered offscreen without touching the bar:
+
+```bash
+omarchy plugin validate .
+omarchy agent look plugin .        # offscreen render, prints QML errors
+```
+
+Files: `BarWidget.qml` (widget, clock, IPC), `Model.js` (pure state rules),
+`i18n/en.json` (strings), `manifest.json`, `install.sh`, `uninstall.sh`.
+
+## Theme and language
+
+Colors, radius, spacing and typography come from `qs.Commons.Style` and
+`Commons.Color`, so the widget follows the current Omarchy theme, wallpaper
+palette and `omarchy toggle animations`. Strings are read through
+`Commons.Translations` from `i18n/en.json`; add `i18n/<language>.json` beside
+it (the file names are Omarchy's language codes) and it follows Setup >
+Region > Language live.
+
+## Uninstall
+
+```bash
+./uninstall.sh            # removes the widget, keeps session history
+./uninstall.sh --purge    # also deletes the state and history
+```
+
+If you copied the plugin folder by hand instead, `omarchy plugin disable
+toutankhamoun.worktimer` takes it off the bar and `omarchy plugin remove
+toutankhamoun.worktimer --yes` deletes the folder.
