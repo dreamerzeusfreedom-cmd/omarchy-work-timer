@@ -41,9 +41,11 @@ To put it elsewhere on the bar afterwards:
 omarchy bar move toutankhamoun.worktimer --section right
 ```
 
-The shell reloads a plugin whenever a file under its folder changes, so edits
-apply without restarting anything. The one exception is the IPC command list,
-which Quickshell fixes at shell startup (see Keyboard shortcut).
+After editing the plugin, run `omarchy-restart-shell`. The shell has a file
+watcher for the plugin folder, but during this project's testing neither an
+edit nor `omarchy-shell shell rescanPlugins` changed the running widget, while
+a restart always did. The IPC command list is also fixed at shell startup (see
+Keyboard shortcut), so the restart covers both.
 
 ## Use
 

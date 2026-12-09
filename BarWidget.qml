@@ -358,15 +358,20 @@ BarWidget {
         }
       }
 
-      // The live figure.
+      // The live figure: centred and bold, the card's one loud element. The
+      // size is a multiple of the theme's display size, so it follows the
+      // user's font setting. Tabular figures keep the centred clock from
+      // wobbling as the digits change; fonts without them ignore the hint.
       Text {
         width: parent.width
         textFormat: Text.PlainText
         text: root.clockText(root.elapsed)
+        horizontalAlignment: Text.AlignHCenter
         color: Commons.Color.popups.text
         font.family: Style.font.family
-        font.pixelSize: Style.font.displayLarge
-        font.weight: Font.Medium
+        font.pixelSize: Math.round(Style.font.displayLarge * 1.5)
+        font.bold: true
+        font.features: ({ "tnum": 1 })
         opacity: root.running ? 1 : 0.55
 
         Behavior on opacity {
