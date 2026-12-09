@@ -32,8 +32,11 @@ chmod +x install.sh uninstall.sh
 ```
 
 It copies the plugin to `~/.config/omarchy/plugins/toutankhamoun.worktimer/`,
-validates the manifest, rescans the shell and puts the widget on the left of
-the bar. The first run starts a work session immediately.
+validates the manifest, puts the widget on the left of the bar, and then
+restarts the shell, because that is the only way a plugin's QML is read from
+disk again (see the next paragraph). The bar and wallpaper are away
+for a moment during the restart. The first run starts a work session
+immediately.
 
 To put it elsewhere on the bar afterwards:
 
@@ -41,9 +44,13 @@ To put it elsewhere on the bar afterwards:
 omarchy bar move toutankhamoun.worktimer --section right
 ```
 
-The shell reloads a plugin whenever a file under its folder changes, so edits
-apply without restarting anything. The one exception is the IPC command list,
-which Quickshell fixes at shell startup (see Keyboard shortcut).
+After editing the plugin, run `omarchy-restart-shell`. The shell watches the
+plugin folder and logs `Local plugin changed`, but it then rebuilds the widget
+from the QML it already compiled, so the edit is invisible until the process
+restarts. `omarchy-shell shell rescanPlugins` does not help either. This is a
+known shell bug (omacom/omarchy#6981), not something this plugin can fix. The
+IPC command list is also fixed at shell startup (see Keyboard shortcut), so
+one restart covers both.
 
 ## Use
 
