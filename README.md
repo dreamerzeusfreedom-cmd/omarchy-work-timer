@@ -41,11 +41,13 @@ To put it elsewhere on the bar afterwards:
 omarchy bar move toutankhamoun.worktimer --section right
 ```
 
-After editing the plugin, run `omarchy-restart-shell`. The shell has a file
-watcher for the plugin folder, but during this project's testing neither an
-edit nor `omarchy-shell shell rescanPlugins` changed the running widget, while
-a restart always did. The IPC command list is also fixed at shell startup (see
-Keyboard shortcut), so the restart covers both.
+After editing the plugin, run `omarchy-restart-shell`. The shell watches the
+plugin folder and logs `Local plugin changed`, but it then rebuilds the widget
+from the QML it already compiled, so the edit is invisible until the process
+restarts. `omarchy-shell shell rescanPlugins` does not help either. This is a
+known shell bug (omacom/omarchy#6981), not something this plugin can fix. The
+IPC command list is also fixed at shell startup (see Keyboard shortcut), so
+one restart covers both.
 
 ## Use
 
