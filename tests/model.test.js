@@ -13,7 +13,7 @@ const Model = vm.runInContext(source + `
   stopTracking, todayStats, weekStats, settingsFrom, pomodoroTargetSeconds,
   pomodoroRemaining, pomodoroDue, goalSeconds, goalProgress, splitClock,
   splitDuration, formatClock, formatShort, dayKey, startOfDay,
-  isSuspendGap, skipGap, completeBlock, isLongBreak, dayStats, lastSevenDays,
+  isSuspendGap, skipGap, foldLate, completeBlock, isLongBreak, dayStats, lastSevenDays,
   goalStreak, SUSPEND_GAP_MS
 })`, context)
 
@@ -191,6 +191,14 @@ check("and runs on from there", Model.elapsedSeconds(slept, slept.anchorMs + 600
 check("a paused session is only re-anchored", Model.elapsedSeconds(
   Model.skipGap(Model.pause(state, now + 5000), now + 5000, now + 3 * 3600 * 1000),
   now + 3 * 3600 * 1000), 5)
+
+section("an autosave that lands after a sleep drops the gap too")
+let saveState = Model.startTracking(Model.freshState(now), "work", now)
+check("a normal autosave folds the time", Model.elapsedSeconds(
+  Model.foldLate(saveState, now + 10000, now + 10000), now + 10000), 10)
+let lateSave = Model.foldLate(saveState, now + 10000, now + 3 * 3600 * 1000)
+check("a late autosave stops at the last tick", Model.elapsedSeconds(lateSave, lateSave.anchorMs), 10)
+check("and the session runs on from there", Model.elapsedSeconds(lateSave, lateSave.anchorMs + 2000), 12)
 
 section("every fourth work block earns a long break")
 let cycleSettings = Model.settingsFrom({ pomodoro: true, workMinutes: 25, breakMinutes: 5, longBreakAfter: 4, longBreakMinutes: 15 })

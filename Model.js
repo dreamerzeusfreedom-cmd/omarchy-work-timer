@@ -208,6 +208,14 @@ function skipGap(state, lastMs, now) {
   return next
 }
 
+// Saving on a timer and ticking are both "the state right now": whichever runs
+// first after a sleep sees the gap, so both must drop it rather than one of
+// them folding the whole sleep into the session before the other looks.
+function foldLate(state, lastMs, now) {
+  if (isSuspendGap(lastMs, now)) return skipGap(state, lastMs, now)
+  return fold(state, now)
+}
+
 function withHistory(state, entry, now) {
   var history = normalizeHistory(state.history.concat([entry]), now)
   var next = copyState(state)

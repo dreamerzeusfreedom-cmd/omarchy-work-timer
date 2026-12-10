@@ -118,8 +118,12 @@ BarWidget {
   }
 
   function autosave() {
-    root.timerState = Model.fold(root.timerState, Date.now())
-    root.nowMs = Date.now()
+    // This timer can be the first thing to run after a sleep, so it drops the
+    // gap exactly like tick() does.
+    var now = Date.now()
+    root.timerState = Model.foldLate(root.timerState, root.lastTickMs, now)
+    root.lastTickMs = now
+    root.nowMs = now
     root.writeState()
   }
 
