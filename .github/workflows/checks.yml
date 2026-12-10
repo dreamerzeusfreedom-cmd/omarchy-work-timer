@@ -1,0 +1,50 @@
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  tests:
+    name: node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["18", "20", "22"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Timer and state rules
+        run: node tests/model.test.js
+      - name: Popup, click and IPC wiring
+        run: node tests/popup-contract.test.js
+
+  static:
+    name: manifest, strings and scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate JSON
+        run: |
+          jq -e . manifest.json >/dev/null
+          for file in i18n/*.json; do jq -e . "$file" >/dev/null; done
+      - name: Check the manifest's entry point exists
+        run: test -f "$(jq -r '.entryPoints.barWidget' manifest.json)"
+      - name: Shell syntax
+        run: |
+          bash -n install.sh
+          bash -n uninstall.sh
+      - name: Every string key the QML uses exists
+        run: |
+          missing=0
+          for key in $(grep -o 'strings\.t("[^"]*")' BarWidget.qml | sed 's/.*t("//;s/")//' | sort -u); do
+            if ! jq -e --arg key "$key" 'has($key)' i18n/en.json >/dev/null; then
+              echo "missing string: $key" >&2
+              missing=1
+            fi
+          done
+          exit "$missing"

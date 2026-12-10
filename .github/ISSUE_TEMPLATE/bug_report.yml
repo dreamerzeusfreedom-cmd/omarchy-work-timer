@@ -1,0 +1,50 @@
+name: Bug report
+description: Something in the timer behaves wrongly
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. A short, reproducible description is worth more
+        than a long one: what you did, what you saw, what you expected.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What the bar label and the card showed, and what you expected instead.
+      placeholder: |
+        After suspending for 20 minutes the timer had gained the whole 20 minutes.
+        It should continue from where it stopped.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start a work session
+        2. `systemctl suspend`
+        3. Resume and open the card
+    validations:
+      required: true
+  - type: input
+    id: settings
+    attributes:
+      label: Relevant settings
+      description: The pomodoro and goal settings, if they matter.
+      placeholder: "pomodoro false, dailyGoalHours 6"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Shell log
+      description: |
+        Lines from `/run/user/$UID/quickshell/by-id/*/log.qslog` around the
+        problem, if the widget printed an error.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: The problem survives `omarchy-restart-shell`
+        - label: `omarchy plugin validate` accepts the installed plugin folder

@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest a capability the timer does not have
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The widget is meant to stay small: no daemon, no extra dependency, one
+        popup card. Requests that fit that shape are much easier to accept.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do that the timer gets in the way of?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: The smallest change that would solve it, if you have one in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Existing settings, IPC commands or another tool that nearly works.
