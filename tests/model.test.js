@@ -14,7 +14,8 @@ const Model = vm.runInContext(source + `
   pomodoroRemaining, pomodoroDue, goalSeconds, goalProgress, splitClock,
   splitDuration, formatClock, formatShort, dayKey, startOfDay,
   isSuspendGap, skipGap, foldLate, completeBlock, isLongBreak, dayStats, lastSevenDays,
-  goalStreak, SUSPEND_GAP_MS
+  goalStreak, daySummary, pomodoroProgress, goalReached, shouldCelebrateGoal,
+  markGoalNotified, SUSPEND_GAP_MS
 })`, context)
 
 let failures = 0
@@ -249,6 +250,50 @@ openDay.history = [{ day: dayBack(1), mode: "work", start: 1, end: 2, seconds: 6
 check("an unfinished today does not break the run", Model.goalStreak(openDay, goalSettings, now), 1)
 openDay.history.push({ day: dayBack(2), mode: "work", start: 1, end: 2, seconds: 60 })
 check("a missed day ends it", Model.goalStreak(openDay, goalSettings, now), 1)
+
+section("one day at a time for the week strip")
+now = at(9, 9)
+state = Model.freshState(now)
+state.elapsedBase = 600
+state.anchorMs = now
+state.history = [
+  { day: dayBack(0), mode: "work", start: 1, end: 2, seconds: 3600 },
+  { day: dayBack(0), mode: "break", start: 1, end: 2, seconds: 600 },
+  { day: dayBack(1), mode: "work", start: 1, end: 2, seconds: 7200 },
+  { day: dayBack(1), mode: "work", start: 1, end: 2, seconds: 1800 }
+]
+let summary = Model.daySummary(state, dayBack(0), now)
+check("today's work, open session included", summary.work, 4200)
+check("today's break", summary.break, 600)
+check("today's sessions count the open one", summary.sessions, 2)
+check("a past day counts its saved sessions", Model.daySummary(state, dayBack(1), now).sessions, 2)
+check("a quiet day is all zeroes", Model.daySummary(state, dayBack(2), now), { work: 0, break: 0, sessions: 0 })
+
+section("the block progress line")
+let blockSettings = Model.settingsFrom({ pomodoro: true, workMinutes: 10 })
+check("nothing at the start", Model.pomodoroProgress(Model.freshState(now), blockSettings, now), 0)
+check("halfway", Model.pomodoroProgress(Model.freshState(now), blockSettings, now + 300000), 0.5)
+check("clamped at the target", Model.pomodoroProgress(Model.freshState(now), blockSettings, now + 3600000), 1)
+check("counting up has no target", Model.pomodoroProgress(state, Model.settingsFrom({}), now + 300000), 0)
+
+section("the daily goal is announced once a day")
+let goalDay = Model.settingsFrom({ dailyGoalHours: 1 })
+state = Model.freshState(now)
+state.history = [{ day: dayBack(0), mode: "work", start: 1, end: 2, seconds: 3600 }]
+check("the goal counts saved sessions", Model.goalReached(state, goalDay, now), true)
+check("it fires the first time", Model.shouldCelebrateGoal(state, goalDay, now), true)
+check("no goal never fires", Model.shouldCelebrateGoal(state, Model.settingsFrom({ dailyGoalHours: 0 }), now), false)
+check("an unfinished day does not fire",
+  Model.shouldCelebrateGoal(Model.freshState(now), goalDay, now), false)
+let marked = Model.markGoalNotified(state, now)
+check("the day is recorded", marked.goalDay, Model.dayKey(now))
+check("the revision moves", marked.rev, state.rev + 1)
+check("the figure is untouched", Model.elapsedSeconds(marked, now), 0)
+check("a second tick stays quiet", Model.shouldCelebrateGoal(marked, goalDay, now + 60000), false)
+check("the marker survives a reload",
+  Model.normalizeState(JSON.parse(JSON.stringify(marked)), now).goalDay, Model.dayKey(now))
+check("a garbage marker is dropped", Model.normalizeState({ goalDay: 7 }, now).goalDay, "")
+check("an old snapshot has no marker", Model.normalizeState({ mode: "work" }, now).goalDay, "")
 
 console.log(failures === 0 ? "\nALL OK" : "\n" + failures + " FAILED")
 process.exitCode = failures === 0 ? 0 : 1

@@ -88,6 +88,9 @@ function freshState(now) {
     sessionStartMs: now,
     cycle: 0,
     day: dayKey(now),
+    // The day the "goal reached" notice was last sent, so it goes out once a
+    // day rather than on every tick that finds the goal met.
+    goalDay: "",
     history: [],
     savedAt: now
   }
@@ -136,6 +139,7 @@ function copyState(state) {
     sessionStartMs: state.sessionStartMs,
     cycle: state.cycle,
     day: state.day,
+    goalDay: state.goalDay,
     history: state.history,
     savedAt: state.savedAt
   }
@@ -177,6 +181,7 @@ function normalizeState(raw, now) {
     sessionStartMs: sessionStartMs,
     cycle: cycle,
     day: isDayKey(raw.day) ? raw.day : dayKey(now),
+    goalDay: isDayKey(raw.goalDay) ? raw.goalDay : "",
     history: normalizeHistory(raw.history, now),
     savedAt: savedAt
   }
@@ -380,6 +385,20 @@ function todayStats(state, now) {
   return { work: work, break: rest, sessions: sessions }
 }
 
+// One day at a time for the popup's week strip: the totals plus how many work
+// sessions were saved on that day, the open one included.
+function daySummary(state, day, now) {
+  var stats = dayStats(state, day, now)
+  var sessions = 0
+  for (var i = 0; i < state.history.length; i++) {
+    var entry = state.history[i]
+    if (entry.day === day && entry.mode !== "break") sessions += 1
+  }
+  if (state.tracking && state.day === day && state.mode !== "break"
+      && Math.floor(elapsedSeconds(state, now)) > 0) sessions += 1
+  return { work: stats.work, break: stats.break, sessions: sessions }
+}
+
 function weekStats(state, now) {
   var days = {}
   var work = 0
@@ -417,6 +436,19 @@ function dayStats(state, day, now) {
   return { work: work, break: rest }
 }
 
+// Work and break seconds per day in one pass. The week strip and the streak
+// would otherwise walk the whole history once per day, every second.
+function dayTotals(state) {
+  var out = {}
+  for (var i = 0; i < state.history.length; i++) {
+    var entry = state.history[i]
+    var totals = out[entry.day] || (out[entry.day] = { work: 0, break: 0 })
+    if (entry.mode === "break") totals.break += entry.seconds
+    else totals.work += entry.seconds
+  }
+  return out
+}
+
 // Noon of the day `offset` days before now, so stepping back a day never lands
 // on the wrong side of a clock change.
 function noonBefore(now, offset) {
@@ -429,15 +461,23 @@ function noonBefore(now, offset) {
 // The strip the popup draws: seven days, oldest first, ending today.
 function lastSevenDays(state, settings, now) {
   var goal = goalSeconds(settings)
+  var totals = dayTotals(state)
   var out = []
+  var live = state.tracking && isToday(state, now) ? Math.floor(elapsedSeconds(state, now)) : 0
   for (var offset = 6; offset >= 0; offset--) {
     var day = dayKey(noonBefore(now, offset))
-    var stats = dayStats(state, day, now)
+    var saved = totals[day] || { work: 0, break: 0 }
+    var work = saved.work
+    var rest = saved.break
+    if (state.tracking && state.day === day) {
+      if (state.mode === "break") rest += live
+      else work += live
+    }
     out.push({
       day: day,
-      work: stats.work,
-      break: stats.break,
-      goalMet: goal > 0 && stats.work >= goal
+      work: work,
+      break: rest,
+      goalMet: goal > 0 && work >= goal
     })
   }
   return out
@@ -448,10 +488,14 @@ function lastSevenDays(state, settings, now) {
 function goalStreak(state, settings, now) {
   var goal = goalSeconds(settings)
   if (goal <= 0 || !isFinite(goal)) return 0
+  var totals = dayTotals(state)
+  var live = state.tracking && isToday(state, now) ? Math.floor(elapsedSeconds(state, now)) : 0
   var streak = 0
   for (var offset = 0; offset < HISTORY_DAYS; offset++) {
-    var stats = dayStats(state, dayKey(noonBefore(now, offset)), now)
-    if (stats.work >= goal) {
+    var day = dayKey(noonBefore(now, offset))
+    var saved = totals[day] || { work: 0, break: 0 }
+    var work = saved.work + (state.tracking && state.day === day && state.mode !== "break" ? live : 0)
+    if (work >= goal) {
       streak++
       continue
     }
@@ -485,6 +529,36 @@ function pomodoroDue(state, settings, now) {
 
 function goalSeconds(settings) {
   return Math.round(clamp(settings.dailyGoalHours, 0, 24) * 3600)
+}
+
+// How far into the current pomodoro block the session is, for the thin line
+// under the clock. Counting-up mode has no target, so it reports 0.
+function pomodoroProgress(state, settings, now) {
+  if (!settings.pomodoro) return 0
+  var target = pomodoroTargetSeconds(state.mode, settings, state.cycle)
+  if (target <= 0) return 0
+  return clamp(elapsedSeconds(state, now) / target, 0, 1)
+}
+
+function goalReached(state, settings, now) {
+  var goal = goalSeconds(settings)
+  if (goal <= 0) return false
+  return todayStats(state, now).work >= goal
+}
+
+// True once a day, when the day's work first reaches the goal. Calling this
+// again after markGoalNotified stays false until tomorrow.
+function shouldCelebrateGoal(state, settings, now) {
+  if (!goalReached(state, settings, now)) return false
+  return state.goalDay !== dayKey(now)
+}
+
+function markGoalNotified(state, now) {
+  var next = copyState(state)
+  next.goalDay = dayKey(now)
+  next.rev = state.rev + 1
+  next.savedAt = now
+  return next
 }
 
 function goalProgress(workedSeconds, settings) {

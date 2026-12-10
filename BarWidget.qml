@@ -32,7 +32,12 @@ BarWidget {
   readonly property int streak: Model.goalStreak(timerState, config, nowMs)
   readonly property real goalProgress: Model.goalProgress(today.work, config)
   readonly property real pomodoroLeft: Model.pomodoroRemaining(timerState, config, nowMs)
+  readonly property real pomodoroProgress: Model.pomodoroProgress(timerState, config, nowMs)
   readonly property bool pomodoroOn: config.pomodoro === true
+  // A bar in the week strip was clicked: that day's numbers are shown under it.
+  property string selectedDay: ""
+  readonly property var selected: selectedDay === ""
+    ? null : Model.daySummary(timerState, selectedDay, nowMs)
   readonly property bool tracking: timerState.tracking === true
   readonly property bool running: timerState.tracking === true && timerState.running === true
   readonly property string mode: timerState.mode === "break" ? "break" : "work"
@@ -63,6 +68,15 @@ BarWidget {
   function clockText(seconds) {
     var parts = Model.splitClock(seconds)
     return two(parts.h) + ":" + two(parts.m) + ":" + two(parts.s)
+  }
+
+  // The strip's day label, in the desktop's own date format and language.
+  function dayLabel(day) {
+    return Qt.formatDate(new Date(day + "T12:00:00"), "ddd d MMM")
+  }
+
+  function toggleDay(day) {
+    root.selectedDay = root.selectedDay === day ? "" : day
   }
 
   function durationText(seconds) {
@@ -127,9 +141,11 @@ BarWidget {
     root.writeState()
   }
 
+  // Teardown can be the first thing to run after a resume too (a restart
+  // while the machine was asleep), so it drops the gap like tick() does.
   function saveOnExit() {
     if (!root.loaded) return
-    root.timerState = Model.fold(root.timerState, Date.now())
+    root.timerState = Model.foldLate(root.timerState, root.lastTickMs, Date.now())
     root.writeState()
   }
 
@@ -190,6 +206,18 @@ BarWidget {
       root.nowMs = Date.now()
     }
     if (Model.pomodoroDue(root.timerState, root.config, root.nowMs)) root.finishPomodoro()
+    if (Model.shouldCelebrateGoal(root.timerState, root.config, root.nowMs)) root.celebrateGoal()
+  }
+
+  // Said once a day: the tick that first finds the goal met marks the day in
+  // the state file, so a second monitor and a restart both stay quiet.
+  function celebrateGoal() {
+    var now = Date.now()
+    root.apply(Model.markGoalNotified(root.timerState, now))
+    if (!root.config.notify || !root.bar) return
+    root.bar.run("omarchy-notification-send -g 󰔛 "
+      + Util.shellQuote(strings.t("notify.goalTitle")) + " "
+      + Util.shellQuote(strings.t("notify.goalBody").arg(root.durationText(root.today.work))))
   }
 
   // The block that ended is saved like any other session; the next one starts
@@ -293,6 +321,10 @@ BarWidget {
 
     function stop(): void {
       root.stopTracking()
+    }
+
+    function reset(): void {
+      root.resetSession()
     }
   }
 
@@ -399,6 +431,27 @@ BarWidget {
 
         Behavior on opacity {
           NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic }
+        }
+      }
+
+      // How much of the current pomodoro block is gone. Counting-up mode has
+      // no target, so the line is not drawn at all.
+      Rectangle {
+        width: parent.width
+        height: Math.max(2, Style.space(2))
+        radius: height / 2
+        visible: root.pomodoroOn
+        color: Util.alpha(Commons.Color.popups.text, 0.12)
+
+        Rectangle {
+          width: parent.width * root.pomodoroProgress
+          height: parent.height
+          radius: height / 2
+          color: Commons.Color.accent
+
+          Behavior on width {
+            NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
+          }
         }
       }
 
@@ -687,9 +740,37 @@ BarWidget {
                 color: modelData.goalMet
                   ? Commons.Color.accent
                   : Util.alpha(Commons.Color.popups.text, 0.22)
+                opacity: root.selectedDay === "" || root.selectedDay === modelData.day ? 1 : 0.45
+
+                Behavior on opacity {
+                  NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic }
+                }
+              }
+
+              // One click opens that day's numbers below the strip, a second
+              // click closes them again.
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.toggleDay(modelData.day)
               }
             }
           }
+        }
+
+        Text {
+          width: parent.width
+          visible: root.selected !== null
+          textFormat: Text.PlainText
+          wrapMode: Text.WordWrap
+          text: root.selected === null ? "" : strings.t("popup.dayDetail")
+            .arg(root.dayLabel(root.selectedDay))
+            .arg(root.durationText(root.selected.work))
+            .arg(root.durationText(root.selected.break))
+            .arg(Commons.I18n.formatNumber(root.selected.sessions))
+          color: Util.alpha(Commons.Color.popups.text, 0.7)
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
         }
       }
     }

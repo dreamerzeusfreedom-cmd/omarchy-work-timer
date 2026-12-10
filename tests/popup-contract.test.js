@@ -46,6 +46,29 @@ check("right click also dismisses the card", /root\.close\(\)/.test(pressed))
 check("middle click pauses or resumes", /root\.togglePause\(\)/.test(pressed))
 check("left click toggles the card", /root\.popupOpen = !root\.popupOpen/.test(pressed))
 
+console.log("\nthe week strip opens a day")
+check("a bar in the strip is clickable",
+  /onClicked: root\.toggleDay\(modelData\.day\)/.test(source))
+check("a second click closes the day",
+  /root\.selectedDay = root\.selectedDay === day \? "" : day/.test(source))
+check("the detail line reads the shared summary",
+  /Model\.daySummary\(timerState, selectedDay, nowMs\)/.test(source))
+check("the detail line is hidden until a day is picked",
+  /visible: root\.selected !== null/.test(source))
+check("the detail line is translated", /strings\.t\("popup\.dayDetail"\)/.test(source))
+check("the day is labelled in the local date format",
+  /Qt\.formatDate\(new Date\(day \+ "T12:00:00"\), "ddd d MMM"\)/.test(source))
+
+console.log("\nthe state and the clock stay in step")
+const saveOnExit = (source.match(/function saveOnExit\(\) \{[\s\S]*?\n {2}\}/) || [""])[0]
+check("teardown drops a sleep like the tick does", /Model\.foldLate\(/.test(saveOnExit), saveOnExit)
+check("teardown never folds a whole sleep in", !/Model\.fold\(/.test(saveOnExit))
+check("the block line uses the model's progress",
+  /root\.pomodoroProgress/.test(source))
+check("the goal notice waits for the model's say-so",
+  /Model\.shouldCelebrateGoal\(root\.timerState/.test(source))
+check("and records the day once sent", /Model\.markGoalNotified\(root\.timerState/.test(source))
+
 console.log("\nthe keyboard route matches the plugin id")
 const moduleName = (source.match(/moduleName:\s*"([^"]+)"/) || [])[1]
 const ipcTarget = (source.match(/IpcHandler \{[\s\S]*?target:\s*"([^"]+)"/) || [])[1]
@@ -55,7 +78,7 @@ check("only the leading bar instance answers",
   /IpcHandler \{[\s\S]*?enabled:\s*root\.isLeader/.test(source))
 check("IpcHandler can toggle the card",
   /function toggle\(\): void \{[\s\S]*?root\.popupOpen = !root\.popupOpen/.test(source))
-for (const command of ["open", "close", "startWork", "startBreak", "togglePause", "stop"])
+for (const command of ["open", "close", "startWork", "startBreak", "togglePause", "stop", "reset"])
   check("IpcHandler exposes " + command, new RegExp("function " + command + "\\(\\): void").test(source))
 
 console.log(failures === 0 ? "\nALL OK" : "\n" + failures + " FAILED")

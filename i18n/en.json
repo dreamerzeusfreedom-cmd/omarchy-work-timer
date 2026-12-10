@@ -10,6 +10,7 @@
   "popup.lastSeven": "Last 7 days",
   "popup.streak": "%1-day streak",
   "popup.left": "%1 left",
+  "popup.dayDetail": "%1 · %2 work · %3 break · %4 sessions",
   "action.work": "Work",
   "action.break": "Break",
   "action.pause": "Pause",
@@ -22,6 +23,8 @@
   "notify.longBreakBody": "%1 of work done. Take the long break: %2.",
   "notify.workTitle": "Back to work",
   "notify.workBody": "Break over after %1. Your next focus block starts now.",
+  "notify.goalTitle": "Daily goal reached",
+  "notify.goalBody": "%1 of work today. That is the goal for the day.",
   "unit.hour": "h",
   "unit.minute": "m"
 }
