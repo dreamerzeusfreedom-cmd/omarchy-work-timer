@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "toutankhamoun.worktimer",
   "name": "Work & Break Timer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "toutankhamoun",
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "description": "A work and break timer with today's totals, a daily goal and an optional Pomodoro cycle, living in the Omarchy bar.",
   "kinds": [
     "bar-widget"
