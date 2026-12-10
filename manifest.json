@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "toutankhamoun.worktimer",
   "name": "Work & Break Timer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "toutankhamoun",
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "description": "A work and break timer with today's totals, a daily goal and an optional Pomodoro cycle, living in the Omarchy bar.",
   "kinds": [
     "bar-widget"
@@ -30,6 +30,8 @@
       "pomodoro": false,
       "workMinutes": 25,
       "breakMinutes": 5,
+      "longBreakAfter": 4,
+      "longBreakMinutes": 15,
       "dailyGoalHours": 6,
       "notify": true
     },
@@ -57,6 +59,24 @@
         "max": 60,
         "step": 1,
         "defaultValue": 5
+      },
+      {
+        "key": "longBreakAfter",
+        "type": "integer",
+        "label": "Long break after this many work blocks (0 turns long breaks off)",
+        "min": 0,
+        "max": 12,
+        "step": 1,
+        "defaultValue": 4
+      },
+      {
+        "key": "longBreakMinutes",
+        "type": "integer",
+        "label": "Long break length, in minutes",
+        "min": 1,
+        "max": 60,
+        "step": 1,
+        "defaultValue": 15
       },
       {
         "key": "dailyGoalHours",
