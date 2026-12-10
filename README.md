@@ -170,10 +170,13 @@ other users.
   (pause, resume, switch, reset, stop, widget teardown). If the shell is killed
   outright, at most the last 10 seconds of the open session are lost; history
   entries are already committed.
-- Restoring never credits time the shell was not running, and a tick that
-  arrives more than a minute late is treated the same way: the machine was
-  suspended, so the figure is folded at the last tick seen and re-anchored,
-  and the sleep is left out of the session.
+- Restoring never credits time the shell was not running, and a tick or a
+  save that arrives more than a minute late is treated the same way: the
+  machine was suspended, so the figure is folded at the last tick seen and
+  re-anchored, and the sleep is left out of the session. Both the one-second
+  tick and the ten-second save check for the gap, since after a resume either
+  of them can be the first timer to run; whichever it is drops the sleep, and
+  the session carries on from the last tick.
 - `cycle` counts work blocks finished toward the next long break; a snapshot
   without it (written before long breaks existed) starts a fresh cycle.
 - Midnight splits a session: the part before midnight is saved to that day,
