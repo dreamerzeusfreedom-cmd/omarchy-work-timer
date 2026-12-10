@@ -1,16 +1,18 @@
 # Work & Break Timer for Omarchy
 
-A small work/break timer that lives in the Omarchy bar:
+A small work/break timer that lives in the Omarchy bar: a mode icon and the
+live session.
 
 ```
-󰔛 01:24:35      work
-󰒲 00:08:12      break
+󰔛 01:24:35
 ```
+
+The icon is `󰔛` while working and `󰒲` on a break.
 
 Click it for today's work and break totals, the session count, progress
-toward a daily goal, the last seven days as one bar per day, the streak of days
-that reached the goal, and the controls. Right click switches
-mode; middle click pauses or resumes. Hovering shows the mode, the live timer
+toward a daily goal, the last seven days as one bar per day with the week's
+total and the streak of days that reached the goal, and the controls. Right
+click switches mode; middle click pauses or resumes. Hovering shows the mode, the live timer
 and today's work in a tooltip, and a vertical bar shows the mode icon alone.
 
 ## Why not Waybar
@@ -64,7 +66,7 @@ one restart covers both.
 
 | Action | Bar timer | Popup |
 | --- | --- | --- |
-| Left click | opens the card | — |
+| Left click | opens the card; a second click closes it | — |
 | Right click | switches Work ↔ Break, starting the other mode, and closes the card | saves the session that just ended |
 | Middle click | pause / resume | — |
 | Work / Break | — | starts that mode, saving the previous session |
@@ -207,7 +209,8 @@ omarchy agent look plugin .        # offscreen render, prints QML errors
 ```
 
 Files: `BarWidget.qml` (widget, clock, IPC), `Model.js` (pure state rules),
-`i18n/en.json` (strings), `manifest.json`, `install.sh`, `uninstall.sh`.
+`tests/` (the two suites above), `i18n/en.json` (strings), `manifest.json`,
+`install.sh`, `uninstall.sh`, `LICENSE`.
 
 ## Theme and language
 
